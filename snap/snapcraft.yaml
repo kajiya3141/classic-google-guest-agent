@@ -1,0 +1,81 @@
+name: google-guest-agent
+base: core24
+adopt-info: agent
+summary: Google Compute Engine guest agent
+description: |
+  Agent that enables core GCE guest features (accounts, OSLogin, networking,
+  startup/shutdown scripts, telemetry, MTLS metadata server credentials, etc.)
+grade: devel
+confinement: classic
+
+platforms:
+  amd64:
+    build-on: [amd64]
+    build-for: [amd64]
+  arm64:
+    build-on: [arm64]
+    build-for: [arm64]
+
+apps:
+  guest-agent:
+    # Seed /etc/default/instance_configs.cfg and kick off the agent
+    command: bin/guest-agent-entrypoint
+    daemon: simple
+    restart-condition: always
+
+  # For startup/shutdown scripts
+  metadata-script-runner:
+    command: bin/google_metadata_script_runner
+
+  # Mirror the systemd certificate refresh
+  workload-cert-refresh:
+    command: bin/gce_workload_cert_refresh
+    daemon: oneshot
+    timer: "00:00-24:00/144"  # every 10 minutes/ 144 times a day
+
+parts:
+  agent:
+    plugin: go
+    build-environment:
+      - CGO_ENABLED: "0"
+    source-type: git
+    source: https://github.com/GoogleCloudPlatform/guest-agent.git
+    source-branch: main
+    build-snaps:
+      - go/1.23/stable
+    override-build: |
+      set -e
+
+      # Copy debian `ldflags`
+      VERSION="$(git describe --tags --always || date +%Y%m%d)"
+      craftctl set version="$VERSION"
+      LDFLAGS="-s -w -X main.version=$VERSION"
+
+      mkdir -p "$CRAFT_PART_INSTALL/bin" "$CRAFT_PART_INSTALL/usr/share/google-guest-agent"
+
+      go build -ldflags="$LDFLAGS" -o "$CRAFT_PART_INSTALL/bin/google-guest-agent" ./google_guest_agent
+      go build -ldflags="$LDFLAGS" -o "$CRAFT_PART_INSTALL/bin/google_metadata_script_runner" ./google_metadata_script_runner
+      go build -ldflags="$LDFLAGS" -o "$CRAFT_PART_INSTALL/bin/gce_workload_cert_refresh" ./gce_workload_cert_refresh
+
+      # Ship the .cfg template and enable VLAN
+      sed --in-place 's/vlan_setup_enabled = false/vlan_setup_enabled = true/' instance_configs.cfg
+      install -Dm0644 instance_configs.cfg "$CRAFT_PART_INSTALL/usr/share/google-guest-agent/instance_configs.cfg"
+
+      # Create the "entrypoint"
+      install -Dm0755 /dev/stdin "$CRAFT_PART_INSTALL/bin/guest-agent-entrypoint" << 'EOF'
+      #!/usr/bin/bash
+      set -e
+      TEMPLATE_PATH="/etc/default/instance_configs.cfg"
+      TEMPLATE="$SNAP/usr/share/google-guest-agent/instance_configs.cfg"
+      if [ ! -f "$TEMPLATE_PATH" ] && [ -f "$TEMPLATE" ]; then
+        echo "google-guest-agent: seeding $TEMPLATE_PATH from bundled template"
+        install -Dm0644 "$TEMPLATE" "$TEMPLATE_PATH"
+      fi
+      exec "$SNAP/bin/google-guest-agent" "$@"
+      EOF
+    stage:
+      - bin/google-guest-agent
+      - bin/google_metadata_script_runner
+      - bin/gce_workload_cert_refresh
+      - bin/guest-agent-entrypoint
+      - usr/share/google-guest-agent/**
