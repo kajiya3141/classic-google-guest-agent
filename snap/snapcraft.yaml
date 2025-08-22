@@ -22,16 +22,22 @@ apps:
     command: bin/guest-agent-entrypoint
     daemon: simple
     restart-condition: always
+    environment:
+      PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
 
-  # For startup/shutdown scripts
+  # For the metadata startup/shutdown scripts
   metadata-script-runner:
     command: bin/google_metadata_script_runner
+    environment:
+      PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
 
-  # Mirror the systemd certificate refresh
+  # Mirror the upstream systemd certificate refresh
   workload-cert-refresh:
     command: bin/gce_workload_cert_refresh
     daemon: oneshot
     timer: "00:00-24:00/144"  # every 10 minutes/ 144 times a day
+    environment:
+      PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
 
 parts:
   agent:
@@ -67,8 +73,8 @@ parts:
       set -e
       TEMPLATE_PATH="/etc/default/instance_configs.cfg"
       TEMPLATE="$SNAP/usr/share/google-guest-agent/instance_configs.cfg"
-      if [ ! -f "$TEMPLATE_PATH" ] && [ -f "$TEMPLATE" ]; then
-        echo "google-guest-agent: seeding $TEMPLATE_PATH from bundled template"
+      if [[ ! -f "$TEMPLATE_PATH" ]] && [[ -f "$TEMPLATE" ]]; then
+        echo "google-guest-agent: seeding $TEMPLATE_PATH from the bundled template"
         install -Dm0644 "$TEMPLATE" "$TEMPLATE_PATH"
       fi
       exec "$SNAP/bin/google-guest-agent" "$@"
@@ -79,3 +85,16 @@ parts:
       - bin/gce_workload_cert_refresh
       - bin/guest-agent-entrypoint
       - usr/share/google-guest-agent/**
+
+  go-hooks:
+    plugin: go
+    source: ./hooks-go
+    build-environment:
+      - CGO_ENABLED: "0"
+    override-build: |
+      set -e
+      
+      mkdir --parents "$SNAPCRAFT_PART_INSTALL/snap/hooks"
+      go build -trimpath -ldflags "-s -w" -o "$SNAPCRAFT_PART_INSTALL/snap/hooks/configure" ./cmd/configure
+    stage:
+      - snap/hooks/configure
