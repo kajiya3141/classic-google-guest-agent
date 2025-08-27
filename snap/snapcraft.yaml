@@ -86,6 +86,10 @@ parts:
       - bin/guest-agent-entrypoint
       - usr/share/google-guest-agent/**
 
+  # go-hooks contains:
+    # configure: helper script that updates the INI file (/etc/default/instance_configs.cfg)
+    # install: creates a systemd drop in file to ensure the snap's services start after ssh/network-online
+    # remove: cleans up the above systemd ordering on the snap's removal
   go-hooks:
     plugin: go
     source: ./hooks-go
@@ -96,5 +100,9 @@ parts:
       
       mkdir --parents "$SNAPCRAFT_PART_INSTALL/snap/hooks"
       go build -trimpath -ldflags "-s -w" -o "$SNAPCRAFT_PART_INSTALL/snap/hooks/configure" ./cmd/configure
+      go build -trimpath -ldflags "-s -w" -o "$SNAPCRAFT_PART_INSTALL/snap/hooks/install" ./cmd/install
+      go build -trimpath -ldflags "-s -w" -o "$SNAPCRAFT_PART_INSTALL/snap/hooks/remove" ./cmd/remove
     stage:
       - snap/hooks/configure
+      - snap/hooks/install
+      - snap/hooks/remove
